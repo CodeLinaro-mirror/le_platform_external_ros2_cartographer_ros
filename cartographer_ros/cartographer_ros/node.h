@@ -24,6 +24,11 @@
 #include <unordered_set>
 #include <vector>
 
+#include "cartographer/io/proto_stream.h"
+#include "cartographer/io/proto_stream_deserializer.h"
+#include "cartographer/io/submap_painter.h"
+#include "cartographer/mapping/2d/probability_grid.h"
+#include "cartographer_ros/ros_map.h"
 #include "cartographer/common/fixed_ratio_sampler.h"
 #include "cartographer/common/mutex.h"
 #include "cartographer/mapping/map_builder_interface.h"
@@ -141,6 +146,10 @@ class Cartographer : public rclcpp::Node
       const std::shared_ptr<rmw_request_id_t> request_header,
       const std::shared_ptr<cartographer_ros_msgs::srv::WriteState::Request> request,
        std::shared_ptr<cartographer_ros_msgs::srv::WriteState::Response> response);
+  void HandleSaveROSMap(
+      const std::shared_ptr<rmw_request_id_t> request_header,
+      const std::shared_ptr<::cartographer_ros_msgs::srv::WriteState::Request> request,
+      std::shared_ptr<::cartographer_ros_msgs::srv::WriteState::Response> response);
   // Returns the set of SensorIds expected for a trajectory.
   // 'SensorId::id' is the expected ROS topic name.
   std::set<::cartographer::mapping::TrajectoryBuilderInterface::SensorId>
@@ -163,6 +172,9 @@ class Cartographer : public rclcpp::Node
   bool ValidateTrajectoryOptions(const TrajectoryOptions& options);
   bool ValidateTopicNames(const ::cartographer_ros_msgs::msg::SensorTopics& topics,
                           const TrajectoryOptions& options);
+  void TransPbstreamToROS(const std::string& pbstream_filename,
+                         const std::string& map_filestem,
+                         const double resolution);
   cartographer_ros_msgs::msg::StatusResponse FinishTrajectoryUnderLock(
       int trajectory_id) REQUIRES(mutex_);
 
@@ -186,6 +198,7 @@ class Cartographer : public rclcpp::Node
   ::rclcpp::Service<cartographer_ros_msgs::srv::StartTrajectory>::SharedPtr start_trajectory_server_;
   ::rclcpp::Service<cartographer_ros_msgs::srv::FinishTrajectory>::SharedPtr finish_trajectory_server_;
   ::rclcpp::Service<cartographer_ros_msgs::srv::WriteState>::SharedPtr write_state_server_;
+  ::rclcpp::Service<cartographer_ros_msgs::srv::WriteState>::SharedPtr qti_save_map_server_;
 
 //   std::vector<::rclcpp::ServiceBase::SharedPtr> service_servers_;
 
