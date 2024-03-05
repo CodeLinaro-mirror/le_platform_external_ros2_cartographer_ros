@@ -164,6 +164,15 @@ Cartographer::Cartographer(
   write_state_server_ = create_service<cartographer_ros_msgs::srv::WriteState>(
       kWriteStateServiceName, write_state_callback);
 
+  auto save_map_callback =
+          [this](const std::shared_ptr<rmw_request_id_t> request_header,
+                 const std::shared_ptr<cartographer_ros_msgs::srv::WriteState::Request> request,
+                 std::shared_ptr<cartographer_ros_msgs::srv::WriteState::Response> response) -> void
+          {
+              HandleSaveROSMap(request_header, request, response);
+          };
+  qti_save_map_server_ = create_service<cartographer_ros_msgs::srv::WriteState>(
+          kQtiSaveMapServiceName, save_map_callback);
   submap_list_timer_ = this->create_wall_timer(
     std::chrono::milliseconds(int(node_options_.submap_publish_period_sec * 1000)),
     [this]() {
@@ -649,6 +658,31 @@ void Cartographer::HandleWriteState(
   }
 }
 
+void Cartographer::HandleSaveROSMap(
+        const std::shared_ptr<rmw_request_id_t> request_header,
+        const std::shared_ptr<::cartographer_ros_msgs::srv::WriteState::Request> request,
+        std::shared_ptr<::cartographer_ros_msgs::srv::WriteState::Response> response) {
+  (void)request_header;
+  carto::common::MutexLocker lock(&mutex_);
+  std::string file_name = request->filename;
+  if(file_name.length()<=9 || file_name.substr(file_name.length()-9,9) != ".pbstream"){
+    LOG(WARNING) << "filename need to be set end of .pbstream . Failed to save map.";
+    response->status.code = cartographer_ros_msgs::msg::StatusCode::INVALID_ARGUMENT;
+    response->status.message = "filename need to be set end of .pbstream . Failed to save map. "
+                               "State written to '" + request->filename + "'.";
+    return;
+  }
+  if (map_builder_bridge_->SerializeState(request->filename)) {
+    response->status.code = cartographer_ros_msgs::msg::StatusCode::OK;
+    response->status.message = "State written to '" + request->filename + "'.";
+    LOG(WARNING) << "State written to '" + request->filename + "'.";
+    TransPbstreamToROS(file_name, file_name.substr(0, file_name.length()-9), 0.05);
+  } else {
+    response->status.code = cartographer_ros_msgs::msg::StatusCode::INVALID_ARGUMENT;
+    response->status.message = "Failed to write '" + request->filename + "'.";
+    LOG(WARNING) << "Failed to write'" + request->filename + "'.";
+  }
+}
 void Cartographer::FinishAllTrajectories() {
   carto::common::MutexLocker lock(&mutex_);
   for (auto& entry : is_active_trajectory_) {
@@ -775,5 +809,44 @@ void Cartographer::LoadState(const std::string& state_filename,
   map_builder_bridge_->LoadState(state_filename, load_frozen_state);
 }
 
+void Cartographer::TransPbstreamToROS(const std::string& pbstream_filename,
+                        const std::string& map_filestem,
+                        const double resolution){
+  ::cartographer::io::ProtoStreamReader reader(pbstream_filename);
+  ::cartographer::io::ProtoStreamDeserializer deserializer(&reader);
 
+  const auto& pose_graph = deserializer.pose_graph();
+  LOG(WARNING) << "Trans pbstream to ros map.";
+  LOG(WARNING) << "pbstream_filename: " + pbstream_filename;
+  LOG(WARNING) << "map_filestem: " + map_filestem;
+  std::map<::cartographer::mapping::SubmapId, ::cartographer::io::SubmapSlice>
+          submap_slices;
+  ::cartographer::mapping::proto::SerializedData proto;
+  while (deserializer.ReadNextSerializedData(&proto)) {
+    if (proto.has_submap()) {
+      const auto& submap = proto.submap();
+      const ::cartographer::mapping::SubmapId id{
+              submap.submap_id().trajectory_id(),
+              submap.submap_id().submap_index()};
+      const ::cartographer::transform::Rigid3d global_submap_pose =
+              ::cartographer::transform::ToRigid3(
+                      pose_graph.trajectory(id.trajectory_id)
+                              .submap(id.submap_index)
+                              .pose());
+      FillSubmapSlice(global_submap_pose, submap, &submap_slices[id]);
+    }
+  }
+  CHECK(reader.eof());
+  LOG(INFO) << "Generating combined map image from submap slices.";
+  auto result =
+          ::cartographer::io::PaintSubmapSlices(submap_slices, resolution);
+  ::cartographer::io::StreamFileWriter pgm_writer(map_filestem + ".pgm");
+  ::cartographer::io::Image image(std::move(result.surface));
+  WritePgm(image, resolution, &pgm_writer);
+  const Eigen::Vector2d origin(
+          -result.origin.x() * resolution,
+          (result.origin.y() - image.height()) * resolution);
+  ::cartographer::io::StreamFileWriter yaml_writer(map_filestem + ".yaml");
+  WriteYaml(resolution, origin, pgm_writer.GetFilename(), &yaml_writer);
+}
 }  // namespace cartographer_ros
