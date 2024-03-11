@@ -67,7 +67,7 @@ SubmapsDisplay::SubmapsDisplay() : rclcpp::Node("submaps_display") {
   callback_group_executor_->add_callback_group(callback_group_, this->get_node_base_interface());
   client_ = this->create_client<::cartographer_ros_msgs::srv::SubmapQuery>(
         kDefaultSubmapQueryServiceName,
-        rmw_qos_profile_services_default,
+        rclcpp::ServicesQoS(),
         callback_group_
         );
   trajectories_category_ = new ::rviz_common::properties::Property(
@@ -112,7 +112,7 @@ void SubmapsDisplay::Reset() { reset(); }
 void SubmapsDisplay::CreateClient() {
   client_ = this->create_client<::cartographer_ros_msgs::srv::SubmapQuery>(
       submap_query_service_property_->getStdString(),
-      rmw_qos_profile_services_default,
+      rclcpp::ServicesQoS(),
       callback_group_
       );
 }
