@@ -678,7 +678,7 @@ void Cartographer::HandleSaveROSMap(
     LOG(WARNING) << "State written to '" + request->filename + "'.";
     TransPbstreamToROS(file_name, file_name.substr(0, file_name.length()-9), 0.05);
   } else {
-    response->status.code = cartographer_ros_msgs::msg::StatusCode::INVALID_ARGUMENT;
+    response->status.code = cartographer_ros_msgs::msg::StatusCode::UNKNOWN;
     response->status.message = "Failed to write '" + request->filename + "'.";
     LOG(WARNING) << "Failed to write'" + request->filename + "'.";
   }
