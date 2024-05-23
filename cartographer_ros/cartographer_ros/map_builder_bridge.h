@@ -21,6 +21,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <map>
 
 #include "cartographer/common/mutex.h"
 #include "cartographer/mapping/map_builder_interface.h"
@@ -57,6 +58,10 @@ class MapBuilderBridge {
     TrajectoryOptions trajectory_options;
   };
 
+  struct ReLocalizationState {
+    ::cartographer::common::Time time;
+    std::vector<int> to_trajectories;
+  };
   MapBuilderBridge(
       const NodeOptions& node_options,
       std::unique_ptr<cartographer::mapping::MapBuilderInterface> map_builder,
@@ -86,7 +91,8 @@ class MapBuilderBridge {
   visualization_msgs::msg::MarkerArray GetTrajectoryNodeList(::rclcpp::Time node_time);
   visualization_msgs::msg::MarkerArray GetLandmarkPosesList(::rclcpp::Time node_time);
   visualization_msgs::msg::MarkerArray GetConstraintList(::rclcpp::Time node_time);
-
+  bool GetReLocalizationState(int trajectory_id, ReLocalizationState& state);
+  bool HasReLocalizationOccurred(int trajectory_id);
   SensorBridge* sensor_bridge(int trajectory_id);
 
  private:
@@ -97,7 +103,9 @@ class MapBuilderBridge {
       const std::unique_ptr<const ::cartographer::mapping::
                                 TrajectoryBuilderInterface::InsertionResult>
           insertion_result) EXCLUDES(mutex_);
-
+  void OnReLocalizationResult(
+    const std::map<int, ::cartographer::common::Time>& relocalization_trajectory_last_connection_time,
+    const std::map<int, std::vector<int>>& relocalization_trajectory_to_other_trajectories) EXCLUDES(mutex_);  
   cartographer::common::Mutex mutex_;
   const NodeOptions node_options_;
   std::unordered_map<int, std::shared_ptr<const TrajectoryState::LocalSlamData>>
@@ -111,6 +119,7 @@ class MapBuilderBridge {
   std::unordered_map<int, TrajectoryOptions> trajectory_options_;
   std::unordered_map<int, std::unique_ptr<SensorBridge>> sensor_bridges_;
   std::unordered_map<int, size_t> trajectory_to_highest_marker_id_;
+  std::unordered_map<int, ReLocalizationState> relocalization_states_;
 };
 
 }  // namespace cartographer_ros
