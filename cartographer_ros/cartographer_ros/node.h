@@ -175,6 +175,7 @@ class Cartographer : public rclcpp::Node
   void TransPbstreamToROS(const std::string& pbstream_filename,
                          const std::string& map_filestem,
                          const double resolution);
+  void CreatFileIfNotExist(const std::string &file_name);
   cartographer_ros_msgs::msg::StatusResponse FinishTrajectoryUnderLock(
       int trajectory_id) REQUIRES(mutex_);
 
@@ -238,6 +239,7 @@ class Cartographer : public rclcpp::Node
   ::rclcpp::TimerBase::SharedPtr landmark_pose_list_timer_;
   ::rclcpp::TimerBase::SharedPtr constrain_list_timer_;
 
+  std::ofstream rigid3d_output_file_;
 };
 
 }  // namespace cartographer_ros

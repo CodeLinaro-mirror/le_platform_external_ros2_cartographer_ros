@@ -130,7 +130,11 @@ int MapBuilderBridge::AddTrajectory(
                   ::std::placeholders::_3, ::std::placeholders::_4,
                   ::std::placeholders::_5));
   LOG(INFO) << "Added trajectory with ID '" << trajectory_id << "'.";
-
+  if (trajectory_options.trajectory_builder_options.pure_localization()) {
+    map_builder_->pose_graph()->SetReLocalizationResultCallback(
+      std::bind(&MapBuilderBridge::OnReLocalizationResult, this,
+                std::placeholders::_1, std::placeholders::_2));
+  }
   // Make sure there is no trajectory with 'trajectory_id' yet.
   CHECK_EQ(sensor_bridges_.count(trajectory_id), 0);
   sensor_bridges_[trajectory_id] =
@@ -250,6 +254,20 @@ MapBuilderBridge::GetTrajectoryStates() {
         trajectory_options_[trajectory_id]};
   }
   return trajectory_states;
+}
+bool MapBuilderBridge::GetReLocalizationState(int trajectory_id, ReLocalizationState& state) {
+  cartographer::common::MutexLocker lock(&mutex_);
+  auto it = relocalization_states_.find(trajectory_id);
+  if (it != relocalization_states_.end()) {
+      state = it->second;
+      return true;
+  } else {
+      return false;
+  }
+}
+bool MapBuilderBridge::HasReLocalizationOccurred(int trajectory_id) {
+  cartographer::common::MutexLocker lock(&mutex_);
+  return relocalization_states_.count(trajectory_id);
 }
 
 visualization_msgs::msg::MarkerArray MapBuilderBridge::GetTrajectoryNodeList(::rclcpp::Time node_time) {
@@ -507,4 +525,19 @@ void MapBuilderBridge::OnLocalSlamResult(
   trajectory_state_data_[trajectory_id] = std::move(local_slam_data);
 }
 
+void MapBuilderBridge::OnReLocalizationResult(
+    const std::map<int, ::cartographer::common::Time>& relocalization_trajectory_last_connection_time,
+    const std::map<int, std::vector<int>>& relocalization_trajectory_to_other_trajectories) {
+  for (const auto& relocalization_trajectory : relocalization_trajectory_last_connection_time) {
+    LOG(INFO) << "Relocalization Trajectory: " << relocalization_trajectory.first << ", " 
+              << "Time: " << relocalization_trajectory.second;
+    ReLocalizationState relocalization_state;
+    relocalization_state.time = relocalization_trajectory.second;
+    for (const int to_trajectory : relocalization_trajectory_to_other_trajectories.at(relocalization_trajectory.first)) {
+      relocalization_state.to_trajectories.push_back(to_trajectory);
+    }
+    cartographer::common::MutexLocker lock(&mutex_);
+    relocalization_states_[relocalization_trajectory.first] = relocalization_state;
+  } 
+}
 }  // namespace cartographer_ros

@@ -20,6 +20,9 @@
 #include <limits>
 #include <string>
 #include <vector>
+#include <iostream>
+#include <filesystem>
+#include <fstream>
 
 #include "Eigen/Core"
 #include "cartographer/common/configuration_file_resolver.h"
@@ -94,6 +97,12 @@ Cartographer::Cartographer(
     node_options_(node_options)
 {
   node_handle_ = std::shared_ptr<::rclcpp::Node>(this, [](::rclcpp::Node *) {});
+  CreatFileIfNotExist(std::string(kQtiRigidOutputFile));
+  rigid3d_output_file_.open(kQtiRigidOutputFile);
+  if (!rigid3d_output_file_.is_open()) {
+    LOG(ERROR) << "Failed to open file: " << kQtiRigidOutputFile;
+  }
+  rigid3d_output_file_ << "# Trajectory_ID, timestamp, x, y, z, q_x, q_y, q_z, q_w\n";
 
   constexpr double kTfBufferCacheTimeInSeconds = 10.;
   tf_broadcaster_.reset(new tf2_ros::TransformBroadcaster(node_handle_));
@@ -204,7 +213,12 @@ Cartographer::Cartographer(
     });
 }
 
-Cartographer::~Cartographer() { FinishAllTrajectories(); }
+Cartographer::~Cartographer() {
+  if (rigid3d_output_file_.is_open()) {
+      rigid3d_output_file_.close();
+  }
+  FinishAllTrajectories(); 
+}
 
 ::rclcpp::Node::SharedPtr Cartographer::node_handle() { return node_handle_; }
 
@@ -330,6 +344,12 @@ void Cartographer::PublishTrajectoryStates() {
         stamped_transform.transform = ToGeometryMsgTransform(
             tracking_to_map * (*trajectory_state.published_to_tracking));
         tf_broadcaster_->sendTransform(stamped_transform);
+      }
+      if(map_builder_bridge_->HasReLocalizationOccurred(entry.first)) { 
+        rigid3d_output_file_<< "Trajectory_" << entry.first << " "
+                            << stamped_transform.header.stamp.sec << "."
+                            << stamped_transform.header.stamp.nanosec << " "
+                            << (tracking_to_map * (*trajectory_state.published_to_tracking)).DebugStringForEvaluation();
       }
     }
   }
@@ -848,5 +868,19 @@ void Cartographer::TransPbstreamToROS(const std::string& pbstream_filename,
           (result.origin.y() - image.height()) * resolution);
   ::cartographer::io::StreamFileWriter yaml_writer(map_filestem + ".yaml");
   WriteYaml(resolution, origin, pgm_writer.GetFilename(), &yaml_writer);
+}
+void Cartographer::CreatFileIfNotExist(const std::string &file_name) {
+  if (!std::filesystem::exists(file_name))
+  {
+      std::ofstream create_file(file_name);
+      if (!create_file.is_open())
+      {
+          LOG(ERROR) << "Failed to create file! Please check the output path.";
+      }
+      else
+      {
+          create_file.close();
+      }
+  }
 }
 }  // namespace cartographer_ros
