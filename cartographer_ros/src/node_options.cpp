@@ -14,6 +14,12 @@
  * limitations under the License.
  */
 
+/*
+ * Changes from Qualcomm Innovation Center, Inc. are provided under the following license:
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
+ */
+
 #include "cartographer_ros/node_options.h"
 
 #include <vector>
@@ -47,6 +53,10 @@ NodeOptions CreateNodeOptions(
   if (lua_parameter_dictionary->HasKey("publish_tracked_pose")) {
     options.publish_tracked_pose =
         lua_parameter_dictionary->GetBool("publish_tracked_pose");
+  }
+  if (lua_parameter_dictionary->HasKey("save_pose_to_scv")) {
+    options.save_pose_to_scv =
+        lua_parameter_dictionary->GetBool("save_pose_to_scv");
   }
   if (lua_parameter_dictionary->HasKey("use_pose_extrapolator")) {
     options.use_pose_extrapolator =

@@ -14,6 +14,12 @@
  * limitations under the License.
  */
 
+/*
+ * Changes from Qualcomm Innovation Center, Inc. are provided under the following license:
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
+ */
+
 #ifndef CARTOGRAPHER_ROS_CARTOGRAPHER_ROS_NODE_CONSTANTS_H
 #define CARTOGRAPHER_ROS_CARTOGRAPHER_ROS_NODE_CONSTANTS_H
 
@@ -44,6 +50,13 @@ constexpr char kReadMetricsServiceName[] = "read_metrics";
 constexpr char kTrajectoryNodeListTopic[] = "trajectory_node_list";
 constexpr char kLandmarkPosesListTopic[] = "landmark_poses_list";
 constexpr char kConstraintListTopic[] = "constraint_list";
+constexpr char kQrbDefaultConfigDirectory[] = 
+		"/opt/qcom/qirf-sdk/usr/share/cartographer_ros/configuration_files";
+constexpr char kQrbDefaultMapDir[] = "/opt/qcom/qirf-sdk/usr/share/cartographer_ros/map";
+constexpr char kQrbDefault2DMappingConfigName[] = "qrb_amr_mapping_2d.lua";
+constexpr char kQrbDefault2DLocalizationConfigName[] = "qrb_amr_localization_2d.lua";
+constexpr char kQrbSlamCommandServiceName[] = "qrb_slam_command";
+constexpr char kQrbRigidOutputFile[] = "/data/rigid3d_tf_pub.csv";
 constexpr double kConstraintPublishPeriodSec = 0.5;
 constexpr double kTopicMismatchCheckDelaySec = 3.0;
 

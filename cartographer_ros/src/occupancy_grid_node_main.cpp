@@ -14,6 +14,12 @@
  * limitations under the License.
  */
 
+/*
+ * Changes from Qualcomm Innovation Center, Inc. are provided under the following license:
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
+ */
+
 #include <cmath>
 #include <string>
 #include <vector>
@@ -46,6 +52,8 @@ DEFINE_bool(include_frozen_submaps, true,
             "Include frozen submaps in the occupancy grid.");
 DEFINE_bool(include_unfrozen_submaps, true,
             "Include unfrozen submaps in the occupancy grid.");
+DEFINE_bool(enable_standard_gridmap, false,
+            "Enable ros map published with three numerical(-1,0,100) formats");
 DEFINE_string(occupancy_grid_topic, cartographer_ros::kOccupancyGridTopic,
               "Name of the topic on which the occupancy grid is published.");
 
@@ -186,7 +194,8 @@ void Node::DrawAndPublish() {
   }
   auto painted_slices = PaintSubmapSlices(submap_slices_, resolution_);
   std::unique_ptr<nav_msgs::msg::OccupancyGrid> msg_ptr = CreateOccupancyGridMsg(
-      painted_slices, resolution_, last_frame_id_, last_timestamp_);
+      painted_slices, resolution_,
+      last_frame_id_, last_timestamp_, FLAGS_enable_standard_gridmap);
   occupancy_grid_publisher_->publish(*msg_ptr);
 }
 

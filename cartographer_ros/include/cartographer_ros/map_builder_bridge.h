@@ -14,6 +14,12 @@
  * limitations under the License.
  */
 
+/*
+ * Changes from Qualcomm Innovation Center, Inc. are provided under the following license:
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
+ */
+
 #ifndef CARTOGRAPHER_ROS_CARTOGRAPHER_ROS_MAP_BUILDER_BRIDGE_H
 #define CARTOGRAPHER_ROS_CARTOGRAPHER_ROS_MAP_BUILDER_BRIDGE_H
 
@@ -44,6 +50,9 @@
 #undef DELETE
 #endif
 #include "visualization_msgs/msg/marker_array.hpp"
+#include "qrb_ros_slam_msgs/msg/status_code.hpp"
+#include "qrb_ros_slam_msgs/msg/command_code.hpp"
+#include "qrb_ros_slam_msgs/msg/command_response.hpp"
 
 namespace cartographer_ros {
 
@@ -63,6 +72,10 @@ class MapBuilderBridge {
     std::unique_ptr<cartographer::transform::Rigid3d> published_to_tracking;
     TrajectoryOptions trajectory_options;
   };
+  struct ReLocalizationState {
+    ::cartographer::common::Time time;
+    std::vector<int> to_trajectories;
+  };
 
   MapBuilderBridge(
       const NodeOptions& node_options,
@@ -73,11 +86,14 @@ class MapBuilderBridge {
   MapBuilderBridge& operator=(const MapBuilderBridge&) = delete;
 
   void LoadState(const std::string& state_filename, bool load_frozen_state);
+  std::map<int /* trajectory id in proto */, int /* trajectory id */>
+  LoadMap(const std::string& pbstream_filename, bool load_frozen_state);
   int AddTrajectory(
       const std::set<
           ::cartographer::mapping::TrajectoryBuilderInterface::SensorId>&
           expected_sensor_ids,
       const TrajectoryOptions& trajectory_options);
+
   void FinishTrajectory(int trajectory_id);
   void RunFinalOptimization();
   bool SerializeState(const std::string& filename,
@@ -93,13 +109,20 @@ class MapBuilderBridge {
   std::map<int /* trajectory_id */,
            ::cartographer::mapping::PoseGraphInterface::TrajectoryState>
   GetTrajectoryStates();
+
+  std::unordered_map<int /* trajectory_id */,
+      ::cartographer::mapping::PoseGraphInterface::TrajectoryMode>
+  GetTrajectoriesMode();
+
   cartographer_ros_msgs::msg::SubmapList GetSubmapList(rclcpp::Time node_time);
   std::unordered_map<int, LocalTrajectoryData> GetLocalTrajectoryData()
       LOCKS_EXCLUDED(mutex_);
   visualization_msgs::msg::MarkerArray GetTrajectoryNodeList(rclcpp::Time node_time);
   visualization_msgs::msg::MarkerArray GetLandmarkPosesList(rclcpp::Time node_time);
   visualization_msgs::msg::MarkerArray GetConstraintList(rclcpp::Time node_time);
-
+  bool GetReLocalizationState(int trajectory_id, ReLocalizationState& state);
+  bool HasReLocalizationOccurred(int trajectory_id);
+  void ValidateRelocalization(qrb_ros_slam_msgs::msg::CommandResponse& res);
   SensorBridge* sensor_bridge(int trajectory_id);
 
  private:
@@ -108,6 +131,11 @@ class MapBuilderBridge {
                          const ::cartographer::transform::Rigid3d local_pose,
                          ::cartographer::sensor::RangeData range_data_in_local)
       LOCKS_EXCLUDED(mutex_);
+
+  void OnRelocalizationResult(
+      const std::map<int, ::cartographer::common::Time>& ids_last_connection_time,
+      const std::map<int, std::vector<int>>& to_other_trajectories)
+  LOCKS_EXCLUDED(mutex_);
 
   absl::Mutex mutex_;
   const NodeOptions node_options_;
@@ -123,6 +151,7 @@ class MapBuilderBridge {
   std::unordered_map<int, TrajectoryOptions> trajectory_options_;
   std::unordered_map<int, std::unique_ptr<SensorBridge>> sensor_bridges_;
   std::unordered_map<int, size_t> trajectory_to_highest_marker_id_;
+  std::unordered_map<int, ReLocalizationState> relocalization_states_;
 };
 
 }  // namespace cartographer_ros

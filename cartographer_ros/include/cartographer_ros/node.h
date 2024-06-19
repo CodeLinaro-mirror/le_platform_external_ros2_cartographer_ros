@@ -23,6 +23,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <filesystem>
 
 #include "absl/synchronization/mutex.h"
 #include "cartographer/common/fixed_ratio_sampler.h"
@@ -42,6 +43,14 @@
 #include "cartographer_ros_msgs/msg/submap_list.hpp"
 #include "cartographer_ros_msgs/srv/submap_query.hpp"
 #include "cartographer_ros_msgs/srv/write_state.hpp"
+#include "cartographer/io/proto_stream.h"
+#include "cartographer/io/proto_stream_deserializer.h"
+#include "cartographer/io/submap_painter.h"
+#include "cartographer_ros/ros_map.h"
+#include "qrb_ros_slam_msgs/msg/status_code.hpp"
+#include "qrb_ros_slam_msgs/msg/command_code.hpp"
+#include "qrb_ros_slam_msgs/msg/command_response.hpp"
+#include "qrb_ros_slam_msgs/srv/slam_command.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
@@ -54,6 +63,23 @@
 #include <tf2_ros/transform_listener.h>
 
 namespace cartographer_ros {
+
+enum class SlamStateMachine {
+  IDLE,
+  MAPPING_ACTIVATED,
+  MAPPING_FINISHED,
+  MAP_READY,
+  LOCALIZATION_ACTIVATED,
+};
+
+struct SlamEvent{
+  static constexpr int START_MAPPING_EVENT = 0;
+  static constexpr int FINISH_MAPPING_EVENT = 1;
+  static constexpr int SAVE_MAP_EVENT = 2;
+  static constexpr int LOAD_MAP_EVENT = 3;
+  static constexpr int START_LOCALIZATION_EVENT = 4;
+  static constexpr int VALIDATE_RELOCALIZATION = 5;
+};
 
 // Wires up ROS topics to SLAM.
 class Node {
@@ -79,6 +105,27 @@ class Node {
 
   // Starts the first trajectory with the default topics.
   void StartTrajectoryWithDefaultTopics(const TrajectoryOptions& options);
+
+  // Start Mapping with default configuration
+  qrb_ros_slam_msgs::msg::CommandResponse StartMapping();
+
+  // Finish all Mapping trajectory
+  qrb_ros_slam_msgs::msg::CommandResponse FinishMapping();
+
+  // Save Map for all Mapping trajectory
+  qrb_ros_slam_msgs::msg::CommandResponse SaveMap();
+
+  // Load default map which is saved previous
+  qrb_ros_slam_msgs::msg::CommandResponse LoadMap();
+
+  // Start Localization with new trajectory id
+  qrb_ros_slam_msgs::msg::CommandResponse StartLocalization(bool is_hot_start=false);
+
+  qrb_ros_slam_msgs::msg::CommandResponse ValidateRelocalization();
+
+  void SendEvent(int event, qrb_ros_slam_msgs::msg::CommandResponse& res);
+
+  void UpdateSlamState(int event, qrb_ros_slam_msgs::msg::CommandResponse& res);
 
   // Returns unique SensorIds for multiple input bag files based on
   // their TrajectoryOptions.
@@ -151,7 +198,9 @@ class Node {
       cartographer_ros_msgs::srv::GetTrajectoryStates::Response::SharedPtr response);
   bool handleReadMetrics(const cartographer_ros_msgs::srv::ReadMetrics::Request::SharedPtr,
       cartographer_ros_msgs::srv::ReadMetrics::Response::SharedPtr response);
-
+  bool handleQrbSlamCommand(
+      const qrb_ros_slam_msgs::srv::SlamCommand::Request::SharedPtr request,
+      qrb_ros_slam_msgs::srv::SlamCommand::Response::SharedPtr response);
   // Returns the set of SensorIds expected for a trajectory.
   // 'SensorId::id' is the expected ROS topic name.
   std::set<::cartographer::mapping::TrajectoryBuilderInterface::SensorId>
@@ -170,7 +219,12 @@ class Node {
   cartographer_ros_msgs::msg::StatusResponse FinishTrajectoryUnderLock(
       int trajectory_id) EXCLUSIVE_LOCKS_REQUIRED(mutex_);
   void MaybeWarnAboutTopicMismatch();
+  bool ConvertPbstreamToRosMap(const std::string& pbstream_file_name,
+                               const std::string& ros_map_file_name,
+                               const double resolution);
 
+  std::string StateMachineToString(const SlamStateMachine& state);
+  bool CreatFileIfNotExist(const std::string &file_name);
   // Helper function for service handlers that need to check trajectory states.
   cartographer_ros_msgs::msg::StatusResponse TrajectoryStateToStatus(
       int trajectory_id,
@@ -195,12 +249,12 @@ class Node {
   // These ros service servers need to live for the lifetime of the node.
   ::rclcpp::Service<cartographer_ros_msgs::srv::SubmapQuery>::SharedPtr submap_query_server_;
   ::rclcpp::Service<cartographer_ros_msgs::srv::TrajectoryQuery>::SharedPtr trajectory_query_server;
-  ::rclcpp::Service<cartographer_ros_msgs::srv::StartTrajectory>::SharedPtr start_trajectory_server_;
-  ::rclcpp::Service<cartographer_ros_msgs::srv::FinishTrajectory>::SharedPtr finish_trajectory_server_;
-  ::rclcpp::Service<cartographer_ros_msgs::srv::WriteState>::SharedPtr write_state_server_;
-  ::rclcpp::Service<cartographer_ros_msgs::srv::GetTrajectoryStates>::SharedPtr get_trajectory_states_server_;
-  ::rclcpp::Service<cartographer_ros_msgs::srv::ReadMetrics>::SharedPtr read_metrics_server_;
-
+//  ::rclcpp::Service<cartographer_ros_msgs::srv::StartTrajectory>::SharedPtr start_trajectory_server_;
+//  ::rclcpp::Service<cartographer_ros_msgs::srv::FinishTrajectory>::SharedPtr finish_trajectory_server_;
+//  ::rclcpp::Service<cartographer_ros_msgs::srv::WriteState>::SharedPtr write_state_server_;
+//  ::rclcpp::Service<cartographer_ros_msgs::srv::GetTrajectoryStates>::SharedPtr get_trajectory_states_server_;
+//  ::rclcpp::Service<cartographer_ros_msgs::srv::ReadMetrics>::SharedPtr read_metrics_server_;
+  ::rclcpp::Service<qrb_ros_slam_msgs::srv::SlamCommand>::SharedPtr slam_command_server_;
 
   struct TrajectorySensorSamplers {
     TrajectorySensorSamplers(const double rangefinder_sampling_ratio,
@@ -239,6 +293,9 @@ class Node {
   ::rclcpp::TimerBase::SharedPtr landmark_pose_list_timer_;
   ::rclcpp::TimerBase::SharedPtr constrain_list_timer_;
   ::rclcpp::TimerBase::SharedPtr maybe_warn_about_topic_mismatch_timer_;
+
+  SlamStateMachine current_slam_state_machine_{ SlamStateMachine::IDLE };
+  std::ofstream rigid3d_output_file_;
 };
 
 }  // namespace cartographer_ros

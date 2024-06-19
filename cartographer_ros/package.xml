@@ -15,6 +15,12 @@
   limitations under the License.
 -->
 
+<!--
+  Changes from Qualcomm Innovation Center, Inc. are provided under the following license:
+  Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+  SPDX-License-Identifier: BSD-3-Clause-Clear
+-->
+
 <package format="3">
   <name>cartographer_ros</name>
   <!--
@@ -78,6 +84,7 @@
   <depend>builtin_interfaces</depend>
   <depend>cartographer</depend>
   <depend>cartographer_ros_msgs</depend>
+  <depend>qrb_ros_slam_msgs</depend>
   <depend>eigen</depend>
   <depend>geometry_msgs</depend>
   <depend>libabsl-dev</depend>

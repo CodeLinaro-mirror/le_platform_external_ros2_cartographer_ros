@@ -14,6 +14,12 @@
  * limitations under the License.
  */
 
+/*
+ * Changes from Qualcomm Innovation Center, Inc. are provided under the following license:
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
+ */
+
 #ifndef CARTOGRAPHER_ROS_CARTOGRAPHER_ROS_ROS_MAP_H
 #define CARTOGRAPHER_ROS_CARTOGRAPHER_ROS_ROS_MAP_H
 
@@ -28,11 +34,11 @@ namespace cartographer_ros {
 
 // Write 'image' as a pgm into 'file_writer'. The resolution is used in the
 // comment only'
-void WritePgm(const ::cartographer::io::Image& image, const double resolution,
+bool WritePgm(const ::cartographer::io::Image& image, const double resolution,
               ::cartographer::io::FileWriter* file_writer);
 
 // Write the corresponding yaml into 'file_writer'.
-void WriteYaml(const double resolution, const Eigen::Vector2d& origin,
+bool WriteYaml(const double resolution, const Eigen::Vector2d& origin,
                const std::string& pgm_filename,
                ::cartographer::io::FileWriter* file_writer);
 
