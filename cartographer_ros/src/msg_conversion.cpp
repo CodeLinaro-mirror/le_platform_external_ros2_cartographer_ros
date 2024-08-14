@@ -14,6 +14,12 @@
  * limitations under the License.
  */
 
+/*
+ * Changes from Qualcomm Innovation Center, Inc. are provided under the following license:
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
+ */
+
 #include "cartographer_ros/msg_conversion.h"
 
 #include <cmath>
@@ -374,7 +380,8 @@ cartographer::transform::Rigid3d ComputeLocalFrameFromLatLong(
 std::unique_ptr<nav_msgs::msg::OccupancyGrid> CreateOccupancyGridMsg(
     const cartographer::io::PaintSubmapSlicesResult& painted_slices,
     const double resolution, const std::string& frame_id,
-    const rclcpp::Time& time) {
+    const rclcpp::Time& time,
+    const bool enable_standard_gridmap) {
   auto occupancy_grid = absl::make_unique<nav_msgs::msg::OccupancyGrid>();
 
   const int width = cairo_image_surface_get_width(painted_slices.surface.get());
@@ -400,21 +407,45 @@ std::unique_ptr<nav_msgs::msg::OccupancyGrid> CreateOccupancyGridMsg(
   const uint32_t* pixel_data = reinterpret_cast<uint32_t*>(
       cairo_image_surface_get_data(painted_slices.surface.get()));
   occupancy_grid->data.reserve(width * height);
-  for (int y = height - 1; y >= 0; --y) {
-    for (int x = 0; x < width; ++x) {
-      const uint32_t packed = pixel_data[y * width + x];
-      const unsigned char color = packed >> 16;
-      const unsigned char observed = packed >> 8;
-      const int value =
-          observed == 0
-              ? -1
-              : ::cartographer::common::RoundToInt((1. - color / 255.) * 100.);
-      CHECK_LE(-1, value);
-      CHECK_GE(100, value);
-      occupancy_grid->data.push_back(value);
+  if (enable_standard_gridmap) {
+    for (int y = height - 1; y >= 0; --y) {
+      for (int x = 0; x < width; ++x) {
+        const uint32_t packed = pixel_data[y * width + x];
+        const unsigned char color = packed >> 16;
+        const unsigned char observed = packed >> 8;
+        int value_temp = ::cartographer::common::RoundToInt((1.-color/255.)*100);
+        if(value_temp > 100 * 0.55) {
+          value_temp = 100;
+        } else if(value_temp < 100 * 0.20) {
+          value_temp = 0;
+        } else {
+          value_temp = -1;
+        }
+        const int value =
+            observed == 0
+            ? -1
+            : value_temp;
+        CHECK_LE(-1, value);
+        CHECK_GE(100, value);
+        occupancy_grid->data.push_back(value);
+      }
+    }
+  } else {
+    for (int y = height - 1; y >= 0; --y) {
+      for (int x = 0; x < width; ++x) {
+        const uint32_t packed = pixel_data[y * width + x];
+        const unsigned char color = packed >> 16;
+        const unsigned char observed = packed >> 8;
+        const int value =
+            observed == 0
+            ? -1
+            : ::cartographer::common::RoundToInt((1. - color / 255.) * 100.);
+        CHECK_LE(-1, value);
+        CHECK_GE(100, value);
+        occupancy_grid->data.push_back(value);
+      }
     }
   }
-
   return occupancy_grid;
 }
 

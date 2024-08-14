@@ -31,6 +31,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 find_package(builtin_interfaces REQUIRED)
 find_package(cartographer REQUIRED)
 find_package(cartographer_ros_msgs REQUIRED)
+find_package(qrb_ros_slam_msgs REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(absl REQUIRED)
@@ -84,6 +85,7 @@ set(dependencies
   builtin_interfaces
   cartographer
   cartographer_ros_msgs
+  qrb_ros_slam_msgs
   geometry_msgs
   nav_msgs
   pcl_conversions
@@ -114,29 +116,29 @@ add_executable(cartographer_occupancy_grid_node src/occupancy_grid_node_main.cpp
 target_link_libraries(cartographer_occupancy_grid_node ${PROJECT_NAME})
 ament_target_dependencies(cartographer_occupancy_grid_node ${dependencies})
 
-add_executable(cartographer_offline_node src/offline_node_main.cpp)
-target_link_libraries(cartographer_offline_node ${PROJECT_NAME})
-ament_target_dependencies(cartographer_offline_node ${dependencies})
+#add_executable(cartographer_offline_node src/offline_node_main.cpp)
+#target_link_libraries(cartographer_offline_node ${PROJECT_NAME})
+#ament_target_dependencies(cartographer_offline_node ${dependencies})
 
-add_executable(cartographer_assets_writer src/assets_writer_main.cpp)
-target_link_libraries(cartographer_assets_writer ${PROJECT_NAME})
-ament_target_dependencies(cartographer_assets_writer ${dependencies})
+#add_executable(cartographer_assets_writer src/assets_writer_main.cpp)
+#target_link_libraries(cartographer_assets_writer ${PROJECT_NAME})
+#ament_target_dependencies(cartographer_assets_writer ${dependencies})
 
-add_executable(cartographer_pbstream_map_publisher src/pbstream_map_publisher_main.cpp)
-target_link_libraries(cartographer_pbstream_map_publisher ${PROJECT_NAME})
-ament_target_dependencies(cartographer_pbstream_map_publisher ${dependencies})
+#add_executable(cartographer_pbstream_map_publisher src/pbstream_map_publisher_main.cpp)
+#target_link_libraries(cartographer_pbstream_map_publisher ${PROJECT_NAME})
+#ament_target_dependencies(cartographer_pbstream_map_publisher ${dependencies})
 
-add_executable(cartographer_pbstream_to_ros_map src/pbstream_to_ros_map_main.cpp)
-target_link_libraries(cartographer_pbstream_to_ros_map ${PROJECT_NAME})
-ament_target_dependencies(cartographer_pbstream_to_ros_map ${dependencies})
+#add_executable(cartographer_pbstream_to_ros_map src/pbstream_to_ros_map_main.cpp)
+#target_link_libraries(cartographer_pbstream_to_ros_map ${PROJECT_NAME})
+#ament_target_dependencies(cartographer_pbstream_to_ros_map ${dependencies})
 
-add_executable(cartographer_rosbag_validate src/rosbag_validate_main.cpp)
-target_link_libraries(cartographer_rosbag_validate ${PROJECT_NAME})
-ament_target_dependencies(cartographer_rosbag_validate ${dependencies})
+#add_executable(cartographer_rosbag_validate src/rosbag_validate_main.cpp)
+#target_link_libraries(cartographer_rosbag_validate ${PROJECT_NAME})
+#ament_target_dependencies(cartographer_rosbag_validate ${dependencies})
 
 if($ENV{ROS_DISTRO} MATCHES "humble" OR $ENV{ROS_DISTRO} MATCHES "iron")
   target_compile_definitions(${PROJECT_NAME} PRIVATE PRE_JAZZY_SERIALIZED_BAG_MSG_FIELD_NAME)
-  target_compile_definitions(cartographer_rosbag_validate PRIVATE PRE_JAZZY_SERIALIZED_BAG_MSG_FIELD_NAME)
+#  target_compile_definitions(cartographer_rosbag_validate PRIVATE PRE_JAZZY_SERIALIZED_BAG_MSG_FIELD_NAME)
 endif()
 
 install(TARGETS
@@ -149,11 +151,11 @@ install(TARGETS
 install(TARGETS
   cartographer_node
   cartographer_occupancy_grid_node
-  cartographer_offline_node
-  cartographer_assets_writer
-  cartographer_pbstream_map_publisher
-  cartographer_pbstream_to_ros_map
-  cartographer_rosbag_validate
+#  cartographer_offline_node
+#  cartographer_assets_writer
+#  cartographer_pbstream_map_publisher
+#  cartographer_pbstream_to_ros_map
+#  cartographer_rosbag_validate
   RUNTIME DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -161,8 +163,23 @@ install(DIRECTORY include/
   DESTINATION include/
 )
 
-install(DIRECTORY configuration_files urdf launch
+install(DIRECTORY map
   DESTINATION share/${PROJECT_NAME}/
+)
+
+file(GLOB_RECURSE QRB_CONFIG "configuration_files/qrb*.lua")
+install(FILES ${QRB_CONFIG}
+  DESTINATION share/${PROJECT_NAME}/configuration_files
+)
+
+file(GLOB_RECURSE QRB_SCRIPTS "scripts/qrb*.sh")
+install(FILES ${QRB_SCRIPTS}
+  DESTINATION share/${PROJECT_NAME}/scripts
+)
+
+file(GLOB_RECURSE QRB_LAUNCH "launch/qrb*.launch.py")
+install(FILES ${QRB_LAUNCH}
+  DESTINATION share/${PROJECT_NAME}/launch
 )
 
 ament_export_include_directories(include)

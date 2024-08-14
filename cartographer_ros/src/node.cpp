@@ -14,6 +14,12 @@
  * limitations under the License.
  */
 
+/*
+ * Changes from Qualcomm Innovation Center, Inc. are provided under the following license:
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
+ */
+
 #include "cartographer_ros/node.h"
 
 #include <chrono>
@@ -96,6 +102,13 @@ Node::Node(
     : node_options_(node_options)
 {
   node_ = node;
+  // TODO Check the options
+  CreatFileIfNotExist(std::string(kQrbRigidOutputFile));
+  rigid3d_output_file_.open(kQrbRigidOutputFile);
+  if (!rigid3d_output_file_.is_open()) {
+    LOG(ERROR) << "Failed to open file: " << kQrbRigidOutputFile;
+  }
+  rigid3d_output_file_ << "# Trajectory_ID, timestamp, x, y, z, q_x, q_y, q_z, q_w\n";
   tf_broadcaster_ = std::make_shared<tf2_ros::TransformBroadcaster>(node_) ;
   map_builder_bridge_.reset(new cartographer_ros::MapBuilderBridge(node_options_, std::move(map_builder), tf_buffer.get()));
 
@@ -135,27 +148,30 @@ Node::Node(
       kTrajectoryQueryServiceName,
       std::bind(
           &Node::handleTrajectoryQuery, this, std::placeholders::_1, std::placeholders::_2));
-  start_trajectory_server_ = node_->create_service<cartographer_ros_msgs::srv::StartTrajectory>(
-      kStartTrajectoryServiceName,
+//  start_trajectory_server_ = node_->create_service<cartographer_ros_msgs::srv::StartTrajectory>(
+//      kStartTrajectoryServiceName,
+//      std::bind(
+//          &Node::handleStartTrajectory, this, std::placeholders::_1, std::placeholders::_2));
+//  finish_trajectory_server_ = node_->create_service<cartographer_ros_msgs::srv::FinishTrajectory>(
+//      kFinishTrajectoryServiceName,
+//      std::bind(
+//          &Node::handleFinishTrajectory, this, std::placeholders::_1, std::placeholders::_2));
+//  write_state_server_ = node_->create_service<cartographer_ros_msgs::srv::WriteState>(
+//      kWriteStateServiceName,
+//      std::bind(
+//          &Node::handleWriteState, this, std::placeholders::_1, std::placeholders::_2));
+//  get_trajectory_states_server_ = node_->create_service<cartographer_ros_msgs::srv::GetTrajectoryStates>(
+//      kGetTrajectoryStatesServiceName,
+//      std::bind(
+//          &Node::handleGetTrajectoryStates, this, std::placeholders::_1, std::placeholders::_2));
+//  read_metrics_server_ = node_->create_service<cartographer_ros_msgs::srv::ReadMetrics>(
+//      kReadMetricsServiceName,
+//      std::bind(
+//          &Node::handleReadMetrics, this, std::placeholders::_1, std::placeholders::_2));
+  slam_command_server_ = node_->create_service<qrb_ros_slam_msgs::srv::SlamCommand>(
+      kQrbSlamCommandServiceName,
       std::bind(
-          &Node::handleStartTrajectory, this, std::placeholders::_1, std::placeholders::_2));
-  finish_trajectory_server_ = node_->create_service<cartographer_ros_msgs::srv::FinishTrajectory>(
-      kFinishTrajectoryServiceName,
-      std::bind(
-          &Node::handleFinishTrajectory, this, std::placeholders::_1, std::placeholders::_2));
-  write_state_server_ = node_->create_service<cartographer_ros_msgs::srv::WriteState>(
-      kWriteStateServiceName,
-      std::bind(
-          &Node::handleWriteState, this, std::placeholders::_1, std::placeholders::_2));
-  get_trajectory_states_server_ = node_->create_service<cartographer_ros_msgs::srv::GetTrajectoryStates>(
-      kGetTrajectoryStatesServiceName,
-      std::bind(
-          &Node::handleGetTrajectoryStates, this, std::placeholders::_1, std::placeholders::_2));
-  read_metrics_server_ = node_->create_service<cartographer_ros_msgs::srv::ReadMetrics>(
-      kReadMetricsServiceName,
-      std::bind(
-          &Node::handleReadMetrics, this, std::placeholders::_1, std::placeholders::_2));
-
+          &Node::handleQrbSlamCommand, this, std::placeholders::_1, std::placeholders::_2));
 
   submap_list_timer_ = node_->create_wall_timer(
     std::chrono::milliseconds(int(node_options_.submap_publish_period_sec * 1000)),
@@ -186,7 +202,12 @@ Node::Node(
     });
 }
 
-Node::~Node() { FinishAllTrajectories(); }
+Node::~Node() {
+  if (rigid3d_output_file_.is_open()) {
+    rigid3d_output_file_.close();
+  }
+  FinishAllTrajectories();
+}
 
 bool Node::handleSubmapQuery(
     const cartographer_ros_msgs::srv::SubmapQuery::Request::SharedPtr request,
@@ -348,6 +369,27 @@ void Node::PublishLocalTrajectoryData() {
         pose_msg.header.stamp = stamped_transform.header.stamp;
         pose_msg.pose = ToGeometryMsgPose(tracking_to_map);
         tracked_pose_publisher_->publish(pose_msg);
+      }
+      if (node_options_.save_pose_to_scv) {
+        if(current_slam_state_machine_ == SlamStateMachine::LOCALIZATION_ACTIVATED &&
+           map_builder_bridge_->HasReLocalizationOccurred(entry.first)) {
+          const Rigid3d localization_pose = tracking_to_map *
+                                            (*trajectory_data.published_to_tracking);
+          rigid3d_output_file_<< "Localization_ID:" << entry.first << " "
+                              << std::to_string(
+                                  rclcpp::Time(stamped_transform.header.stamp).seconds())
+                              << " "
+                              << localization_pose.DebugStringForEvaluation();
+        }
+        if (current_slam_state_machine_ == SlamStateMachine::MAPPING_ACTIVATED) {
+          const Rigid3d mapping_pose = tracking_to_map *
+                                       (*trajectory_data.published_to_tracking);
+          rigid3d_output_file_<< "Mapping_ID:" << entry.first << " "
+                              << std::to_string(
+                                  rclcpp::Time(stamped_transform.header.stamp).seconds())
+                              << " "
+                              << mapping_pose.DebugStringForEvaluation();
+        }
       }
     }
   }
@@ -641,6 +683,229 @@ void Node::StartTrajectoryWithDefaultTopics(const TrajectoryOptions& options) {
   AddTrajectory(options);
 }
 
+qrb_ros_slam_msgs::msg::CommandResponse Node::StartMapping() {
+  TrajectoryOptions mapping_options;
+  std::tie(std::ignore, mapping_options) = LoadOptions(
+      kQrbDefaultConfigDirectory, kQrbDefault2DMappingConfigName);
+  qrb_ros_slam_msgs::msg::CommandResponse command_response;
+  absl::MutexLock lock(&mutex_);
+  if (!ValidateTrajectoryOptions(mapping_options)) {
+    command_response.result = false;
+    command_response.code = qrb_ros_slam_msgs::msg::StatusCode::INVALID_ARGUMENT;
+    command_response.message = "INVALID_ARGUMENT: "
+                               "Invalid Mapping options. Check default Mapping Option.";
+    LOG(ERROR) << command_response.message;
+  } else if (!ValidateTopicNames(mapping_options)) {
+    command_response.result = false;
+    command_response.code = qrb_ros_slam_msgs::msg::StatusCode::INVALID_ARGUMENT;
+    command_response.message = "INVALID_ARGUMENT: "
+                               "Topics are already used by another trajectory.";
+    LOG(ERROR) << command_response.message;
+  } else {
+      int mapping_trajectory_id = AddTrajectory(mapping_options);
+      command_response.result = true;
+      command_response.code = qrb_ros_slam_msgs::msg::StatusCode::OK;
+      command_response.message = "Success. Mapping is Started. Trajectory ID: " +
+                                 std::to_string(mapping_trajectory_id);
+      LOG(INFO) << command_response.message;
+  }
+  return command_response;
+}
+
+qrb_ros_slam_msgs::msg::CommandResponse Node::FinishMapping() {
+  qrb_ros_slam_msgs::msg::CommandResponse command_response;
+  using TrajectoryMode = ::cartographer::mapping::PoseGraphInterface::TrajectoryMode;
+  auto trajectories_mode = map_builder_bridge_->GetTrajectoriesMode();
+  bool all_finished = true;
+  for (const auto id_mode : trajectories_mode) {
+    if (id_mode.second == TrajectoryMode::MAPPING) {
+      if (FinishTrajectory(id_mode.first)) {
+        std::string finished_message =
+            "TrajectoryID:" +
+            std::to_string(id_mode.first) +
+            " has finished.\n";
+        command_response.message += finished_message;
+      } else {
+        all_finished = false;
+        std::string miss_message =
+            "TrajectoryID:" +
+            std::to_string(id_mode.first) +
+            " can't finish.\n";
+        command_response.message += miss_message;
+      }
+    }
+  }
+  command_response.result = all_finished;
+  if (command_response.result) {
+    command_response.code = qrb_ros_slam_msgs::msg::StatusCode::OK;
+  } else {
+    command_response.code = qrb_ros_slam_msgs::msg::StatusCode::UNKNOWN;
+  }
+  return command_response;
+}
+
+qrb_ros_slam_msgs::msg::CommandResponse Node::SaveMap() {
+  qrb_ros_slam_msgs::msg::CommandResponse command_response;
+  command_response.result = true;
+
+  std::string map_base_name;
+  map_base_name = std::string(kQrbDefaultMapDir) + "/map_0";
+
+  std::string map_pbstream_name;
+  map_pbstream_name = map_base_name + ".pbstream";
+
+  absl::MutexLock lock(&mutex_);
+  if (map_builder_bridge_->SerializeState(map_pbstream_name,
+                                          true)) {
+    command_response.message += "Write state to pbstream successfully.";
+    if (ConvertPbstreamToRosMap(map_pbstream_name,
+                                map_base_name, 0.05)){
+      command_response.result = true;
+      command_response.code = qrb_ros_slam_msgs::msg::StatusCode::OK;
+      command_response.message += "Already Convert to ROS Map: ";
+      command_response.message += map_base_name;
+    } else {
+      command_response.result = false;
+      command_response.code = qrb_ros_slam_msgs::msg::StatusCode::DATA_LOSS;
+      command_response.message += "Pbstream file is not exist or broken. File name: ";
+      command_response.message += map_pbstream_name;
+    }
+  } else {
+    command_response.result = false;
+    command_response.code = qrb_ros_slam_msgs::msg::StatusCode::RESOURCE_EXHAUSTED;
+    command_response.message += "Failed to serialize state to pbstream.";
+  }
+  return command_response;
+}
+
+qrb_ros_slam_msgs::msg::CommandResponse Node::LoadMap() {
+  qrb_ros_slam_msgs::msg::CommandResponse command_response;
+  std::string map_base_name;
+  map_base_name = std::string(kQrbDefaultMapDir) + "/map_0";
+  std::string map_pbstream_name;
+  map_pbstream_name = map_base_name + ".pbstream";
+  absl::MutexLock lock(&mutex_);
+  const auto remapping_ids =
+      map_builder_bridge_->LoadMap(map_pbstream_name, true);
+  if (remapping_ids.empty()) {
+    command_response.result = false;
+    command_response.code = qrb_ros_slam_msgs::msg::StatusCode::DATA_LOSS;
+    command_response.message = "Load Map Failed. Pbstream maybe empty or broken.";
+  } else {
+    command_response.result = true;
+    command_response.code = qrb_ros_slam_msgs::msg::StatusCode::OK;
+    command_response.message = "Load Map Successfully." ;
+  }
+  return command_response;
+}
+
+qrb_ros_slam_msgs::msg::CommandResponse Node::StartLocalization(bool is_hot_start) {
+  TrajectoryOptions localization_options;
+  std::tie(std::ignore, localization_options) = LoadOptions(
+      kQrbDefaultConfigDirectory, kQrbDefault2DLocalizationConfigName);
+  qrb_ros_slam_msgs::msg::CommandResponse command_response;
+  absl::MutexLock lock(&mutex_);
+  if (!ValidateTrajectoryOptions(localization_options)) {
+    command_response.result = false;
+    command_response.code = qrb_ros_slam_msgs::msg::StatusCode::INVALID_ARGUMENT;
+    command_response.message = "INVALID_ARGUMENT: "
+                               "Invalid Localization options. Check default localization Option.";
+    LOG(ERROR) << command_response.message;
+  } else if (!ValidateTopicNames(localization_options)) {
+    command_response.result = false;
+    command_response.code = qrb_ros_slam_msgs::msg::StatusCode::INVALID_ARGUMENT;
+    command_response.message = "INVALID_ARGUMENT: "
+                               "Topics are already used by another trajectory.";
+    LOG(ERROR) << command_response.message;
+  } else {
+    int mapping_trajectory_id = AddTrajectory(localization_options);
+    command_response.result = true;
+    command_response.code = qrb_ros_slam_msgs::msg::StatusCode::OK;
+    command_response.message = "Success. Localization is Started. Trajectory ID: " +
+                               std::to_string(mapping_trajectory_id);
+    LOG(INFO) << command_response.message;
+  }
+  return command_response;
+
+}
+
+qrb_ros_slam_msgs::msg::CommandResponse Node::ValidateRelocalization() {
+  qrb_ros_slam_msgs::msg::CommandResponse command_response;
+  absl::MutexLock lock(&mutex_);
+  map_builder_bridge_->ValidateRelocalization(command_response);
+  return command_response;
+}
+
+void Node::SendEvent(int event, qrb_ros_slam_msgs::msg::CommandResponse& res) {
+  UpdateSlamState(event, res);
+  LOG(INFO) << "Current SLAM STATE: "
+            << StateMachineToString(current_slam_state_machine_);
+}
+
+void Node::UpdateSlamState(int event, qrb_ros_slam_msgs::msg::CommandResponse& res) {
+  switch (event) {
+    case SlamEvent::START_MAPPING_EVENT:
+      if (current_slam_state_machine_ == SlamStateMachine::IDLE) {
+        res = StartMapping();
+        if (res.result) {
+          current_slam_state_machine_ = SlamStateMachine::MAPPING_ACTIVATED;
+        }
+      }
+      break;
+
+    case SlamEvent::FINISH_MAPPING_EVENT:
+      if (current_slam_state_machine_ == SlamStateMachine::MAPPING_ACTIVATED) {
+        res = FinishMapping();
+        if (res.result) {
+          current_slam_state_machine_ = SlamStateMachine::MAPPING_FINISHED;
+        }
+      }
+      break;
+
+    case SlamEvent::LOAD_MAP_EVENT:
+      if (current_slam_state_machine_ == SlamStateMachine::IDLE) {
+        res = LoadMap();
+        if (res.result) {
+          current_slam_state_machine_ = SlamStateMachine::MAP_READY;
+        }
+      }
+      break;
+
+    case SlamEvent::SAVE_MAP_EVENT:
+      if (current_slam_state_machine_ == SlamStateMachine::MAPPING_FINISHED) {
+        res = SaveMap();
+        if (res.result) {
+          current_slam_state_machine_ = SlamStateMachine::MAPPING_FINISHED;
+        }
+      }
+      break;
+
+    case SlamEvent::START_LOCALIZATION_EVENT:
+      if (current_slam_state_machine_ == SlamStateMachine::MAPPING_FINISHED) {
+        res = StartLocalization();
+        if (res.result) {
+          current_slam_state_machine_ = SlamStateMachine::LOCALIZATION_ACTIVATED;
+        }
+      }
+      if (current_slam_state_machine_ == SlamStateMachine::MAP_READY) {
+        res = StartLocalization();
+        if (res.result) {
+          current_slam_state_machine_ = SlamStateMachine::LOCALIZATION_ACTIVATED;
+        }
+      }
+      break;
+
+    case SlamEvent::VALIDATE_RELOCALIZATION:
+      if (current_slam_state_machine_ == SlamStateMachine::LOCALIZATION_ACTIVATED) {
+        res = ValidateRelocalization();
+        if (res.result) {
+          current_slam_state_machine_ = SlamStateMachine::LOCALIZATION_ACTIVATED;
+        }
+      }
+      break;
+  }
+}
+
 std::vector<
     std::set<cartographer::mapping::TrajectoryBuilderInterface::SensorId>>
 Node::ComputeDefaultSensorIdsForMultipleBags(
@@ -748,6 +1013,43 @@ bool Node::handleReadMetrics(
   return true;
 }
 
+bool Node::handleQrbSlamCommand(
+    const qrb_ros_slam_msgs::srv::SlamCommand::Request::SharedPtr request,
+    qrb_ros_slam_msgs::srv::SlamCommand::Response::SharedPtr response) {
+  using CommandCode = qrb_ros_slam_msgs::msg::CommandCode;
+  qrb_ros_slam_msgs::msg::CommandResponse qrb_slam_command_response;
+  qrb_slam_command_response.result = false;
+  qrb_slam_command_response.code = qrb_ros_slam_msgs::msg::StatusCode::UNKNOWN;
+  switch (request->command_id) {
+    case CommandCode::START_MAPPING:
+      SendEvent(SlamEvent::START_MAPPING_EVENT, qrb_slam_command_response);
+      break;
+
+    case CommandCode::FINISH_MAPPING:
+      SendEvent(SlamEvent::FINISH_MAPPING_EVENT, qrb_slam_command_response);
+      break;
+
+    case CommandCode::SAVE_MAP:
+      SendEvent(SlamEvent::SAVE_MAP_EVENT, qrb_slam_command_response);
+      break;
+
+    case CommandCode::LOAD_MAP:
+      SendEvent(SlamEvent::LOAD_MAP_EVENT,qrb_slam_command_response);
+      break;
+
+    case CommandCode::START_LOCALIZATION:
+      SendEvent(SlamEvent::START_LOCALIZATION_EVENT, qrb_slam_command_response);
+      break;
+
+    case CommandCode::VALIDATE_RELOCALIZATION:
+      SendEvent(SlamEvent::VALIDATE_RELOCALIZATION, qrb_slam_command_response);
+      break;
+  }
+  response->response = qrb_slam_command_response;
+  LOG(INFO) << response->response.message;
+  return true;
+}
+
 void Node::FinishAllTrajectories() {
   absl::MutexLock lock(&mutex_);
   for (const auto& entry : map_builder_bridge_->GetTrajectoryStates()) {
@@ -791,6 +1093,17 @@ void Node::HandleOdometryMessage(const int trajectory_id,
   absl::MutexLock lock(&mutex_);
   if (!sensor_samplers_.at(trajectory_id).odometry_sampler.Pulse()) {
     return;
+  }
+  {
+    static double last_odom_time = 0.0;
+    if (last_odom_time == 0.0 ||
+        last_odom_time >= rclcpp::Time(msg->header.stamp).seconds()) {
+        LOG(WARNING) << std::setprecision(6)
+                    << std::to_string(last_odom_time)
+                    << "  ****** VS ******   "
+                    << rclcpp::Time(msg->header.stamp).seconds();
+    }
+    last_odom_time = rclcpp::Time(msg->header.stamp).seconds();
   }
   auto sensor_bridge_ptr = map_builder_bridge_->sensor_bridge(trajectory_id);
   auto odometry_data_ptr = sensor_bridge_ptr->ToOdometryData(msg);
@@ -882,6 +1195,79 @@ void Node::LoadState(const std::string& state_filename,
                      const bool load_frozen_state) {
   absl::MutexLock lock(&mutex_);
   map_builder_bridge_->LoadState(state_filename, load_frozen_state);
+}
+
+bool Node::ConvertPbstreamToRosMap(const std::string& pbstream_file_name,
+                             const std::string& ros_map_file_name,
+                             const double resolution) {
+  LOG(INFO) << "Convert Pbstream to ROS Map.";
+  LOG(INFO) << "Pbstream Filename: " + pbstream_file_name;
+  LOG(INFO) << "ROS Map Filestem: " + ros_map_file_name;
+  if (!std::filesystem::exists(pbstream_file_name)) {
+    return false;
+  }
+  ::cartographer::io::ProtoStreamReader reader(pbstream_file_name);
+  ::cartographer::io::ProtoStreamDeserializer deserializer(&reader);
+  std::map<::cartographer::mapping::SubmapId, ::cartographer::io::SubmapSlice>
+      submap_slices;
+  ::cartographer::mapping::ValueConversionTables conversion_tables;
+  ::cartographer::io::DeserializeAndFillSubmapSlices(
+      &deserializer, &submap_slices, &conversion_tables);
+  if (!reader.eof()) {
+    return false;
+  }
+
+  auto result =
+      ::cartographer::io::PaintSubmapSlices(submap_slices, resolution);
+
+  ::cartographer::io::StreamFileWriter pgm_writer(ros_map_file_name + ".pgm");
+
+  ::cartographer::io::Image image(std::move(result.surface));
+  bool write_done = WritePgm(image, resolution, &pgm_writer);
+  if (!write_done) {
+    return false;
+  }
+  const Eigen::Vector2d origin(
+      -result.origin.x() * resolution,
+      (result.origin.y() - image.height()) * resolution);
+
+  ::cartographer::io::StreamFileWriter yaml_writer(ros_map_file_name + ".yaml");
+  write_done = WriteYaml(resolution, origin, pgm_writer.GetFilename(), &yaml_writer);
+  if (!write_done) {
+    return false;
+  }
+  return true;
+}
+
+std::string Node::StateMachineToString(const SlamStateMachine& state) {
+  std::string state_str;
+  if (state == SlamStateMachine::IDLE) {
+    state_str = "IDLE";
+  } else if (state == SlamStateMachine::MAPPING_ACTIVATED) {
+    state_str = "MAPPING_ACTIVATED";
+  } else if (state == SlamStateMachine::MAPPING_FINISHED) {
+    state_str = "MAPPING_FINISHED";
+  } else if (state == SlamStateMachine::MAP_READY) {
+    state_str = "MAP_READY";
+  } else if (state == SlamStateMachine::LOCALIZATION_ACTIVATED) {
+    state_str = "LOCALIZATION_ACTIVATED";
+  }
+  return state_str;
+}
+
+bool Node::CreatFileIfNotExist(const std::string &file_name) {
+  if (!std::filesystem::exists(file_name))
+  {
+    std::ofstream create_file(file_name);
+    if (!create_file.is_open())
+    {
+      LOG(ERROR) << "Failed to create file! Please check the output path.";
+      return false;
+    } else {
+      create_file.close();
+    }
+  }
+  return true;
 }
 
 // TODO: find ROS equivalent to ros::master::getTopics

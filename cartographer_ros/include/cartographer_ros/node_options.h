@@ -14,6 +14,12 @@
  * limitations under the License.
  */
 
+/*
+ * Changes from Qualcomm Innovation Center, Inc. are provided under the following license:
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
+ */
+
 #ifndef CARTOGRAPHER_ROS_CARTOGRAPHER_ROS_NODE_OPTIONS_H
 #define CARTOGRAPHER_ROS_CARTOGRAPHER_ROS_NODE_OPTIONS_H
 
@@ -37,6 +43,7 @@ struct NodeOptions {
   double trajectory_publish_period_sec;
   bool publish_to_tf = true;
   bool publish_tracked_pose = false;
+  bool save_pose_to_scv = false;
   bool use_pose_extrapolator = true;
 };
 

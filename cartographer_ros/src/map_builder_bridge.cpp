@@ -14,6 +14,12 @@
  * limitations under the License.
  */
 
+/*
+ * Changes from Qualcomm Innovation Center, Inc. are provided under the following license:
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
+ */
+
 #include "cartographer_ros/map_builder_bridge.h"
 
 #include "absl/memory/memory.h"
@@ -119,6 +125,20 @@ void MapBuilderBridge::LoadState(const std::string& state_filename,
   map_builder_->LoadState(&stream, load_frozen_state);
 }
 
+std::map<int /* trajectory id in proto */, int /* trajectory id */>
+MapBuilderBridge::LoadMap(const std::string& pbstream_filename, bool load_frozen_state) {
+  // Check if suffix of the state file is ".pbstream".
+  const std::string suffix = ".pbstream";
+  CHECK_EQ(pbstream_filename.substr(
+      std::max<int>(pbstream_filename.size() - suffix.size(), 0)),
+           suffix)
+    << "The file containing the state to be loaded must be a "
+       ".pbstream file.";
+  LOG(INFO) << "Loading saved map '" << pbstream_filename << "'...";
+  cartographer::io::ProtoStreamReader stream(pbstream_filename);
+  return map_builder_->LoadState(&stream, load_frozen_state);
+}
+
 int MapBuilderBridge::AddTrajectory(
     const std::set<cartographer::mapping::TrajectoryBuilderInterface::SensorId>&
         expected_sensor_ids,
@@ -132,6 +152,11 @@ int MapBuilderBridge::AddTrajectory(
                  const ::cartographer::mapping::TrajectoryBuilderInterface::
                      InsertionResult>) {
         OnLocalSlamResult(trajectory_id, time, local_pose, range_data_in_local);
+      },
+      [this](
+          const std::map<int, ::cartographer::common::Time>& last_connection_time,
+          const std::map<int, std::vector<int>>& to_other_trajectories){
+        OnRelocalizationResult(last_connection_time, to_other_trajectories);
       });
   LOG(INFO) << "Added trajectory with ID '" << trajectory_id << "'.";
 
@@ -210,6 +235,29 @@ MapBuilderBridge::GetTrajectoryStates() {
         ::cartographer::mapping::PoseGraphInterface::TrajectoryState::ACTIVE));
   }
   return trajectory_states;
+}
+
+bool MapBuilderBridge::GetReLocalizationState(int trajectory_id, ReLocalizationState& state) {
+  absl::MutexLock lock(&mutex_);
+  auto it = relocalization_states_.find(trajectory_id);
+  if (it != relocalization_states_.end()) {
+    state = it->second;
+    return true;
+  } else {
+    return false;
+  }
+}
+
+bool MapBuilderBridge::HasReLocalizationOccurred(int trajectory_id) {
+  absl::MutexLock lock(&mutex_);
+  return relocalization_states_.count(trajectory_id);
+}
+
+std::unordered_map<int /* trajectory_id */,
+    ::cartographer::mapping::PoseGraphInterface::TrajectoryMode>
+MapBuilderBridge::GetTrajectoriesMode() {
+  auto trajectories_mode = map_builder_->GetAllTrajectoryMode();
+  return trajectories_mode;
 }
 
 cartographer_ros_msgs::msg::SubmapList MapBuilderBridge::GetSubmapList(rclcpp::Time node_time) {
@@ -528,6 +576,27 @@ SensorBridge* MapBuilderBridge::sensor_bridge(const int trajectory_id) {
   return sensor_bridges_.at(trajectory_id).get();
 }
 
+void MapBuilderBridge::ValidateRelocalization(qrb_ros_slam_msgs::msg::CommandResponse& res) {
+  res.result = false;
+  using TrajectoryMode = ::cartographer::mapping::PoseGraphInterface::TrajectoryMode;
+  const auto trajectories_mode = GetTrajectoriesMode();
+  for (const auto id_mode : trajectories_mode) {
+    if (id_mode.second != TrajectoryMode::LOCALIZATION) {
+      continue;
+    }
+    if (HasReLocalizationOccurred(id_mode.first)) {
+      res.result = true;
+      res.code = qrb_ros_slam_msgs::msg::StatusCode::OK;
+      res.message += "Relocalization Successful, Localization ID: " +
+                    std::to_string(id_mode.first);
+    }
+  }
+  if (!res.result) {
+    res.code = qrb_ros_slam_msgs::msg::StatusCode::UNAVAILABLE;
+    res.message = "Relocalization Not Ready.";
+  }
+}
+
 void MapBuilderBridge::OnLocalSlamResult(
     const int trajectory_id, const ::cartographer::common::Time time,
     const Rigid3d local_pose,
@@ -538,6 +607,23 @@ void MapBuilderBridge::OnLocalSlamResult(
                                              std::move(range_data_in_local)});
   absl::MutexLock lock(&mutex_);
   local_slam_data_[trajectory_id] = std::move(local_slam_data);
+}
+
+void MapBuilderBridge::OnRelocalizationResult(
+    const std::map<int, ::cartographer::common::Time>& ids_last_connection_time,
+    const std::map<int, std::vector<int>>& to_other_trajectories) {
+  LOG(INFO) << "------------ OnRelocalizationResult ----------";
+  for (const auto& id_time_relocalization : ids_last_connection_time) {
+    LOG(INFO) << "Relocalization Trajectory: " << id_time_relocalization.first << ", "
+              << "Time: " << id_time_relocalization.second;
+    ReLocalizationState relocalization_state;
+    relocalization_state.time = id_time_relocalization.second;
+    for (const int to_trajectory : to_other_trajectories.at(id_time_relocalization.first)) {
+      relocalization_state.to_trajectories.push_back(to_trajectory);
+    }
+    absl::MutexLock lock(&mutex_);
+    relocalization_states_[id_time_relocalization.first] = relocalization_state;
+  }
 }
 
 }  // namespace cartographer_ros
