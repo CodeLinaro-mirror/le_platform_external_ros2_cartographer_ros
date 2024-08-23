@@ -52,6 +52,7 @@
 #include "sensor_msgs/msg/point_cloud2.hpp"
 #include "tf2_eigen/tf2_eigen.hpp"
 #include "visualization_msgs/msg/marker_array.hpp"
+#include <pcl/console/time.h>
 
 namespace cartographer_ros {
 
@@ -1016,6 +1017,9 @@ bool Node::handleReadMetrics(
 bool Node::handleQrbSlamCommand(
     const qrb_ros_slam_msgs::srv::SlamCommand::Request::SharedPtr request,
     qrb_ros_slam_msgs::srv::SlamCommand::Response::SharedPtr response) {
+  pcl::console::TicToc execution_time;
+  execution_time.tic();
+  std::string previous_state = StateMachineToString(current_slam_state_machine_);
   using CommandCode = qrb_ros_slam_msgs::msg::CommandCode;
   qrb_ros_slam_msgs::msg::CommandResponse qrb_slam_command_response;
   qrb_slam_command_response.result = false;
@@ -1046,6 +1050,8 @@ bool Node::handleQrbSlamCommand(
       break;
   }
   response->response = qrb_slam_command_response;
+  std::string now_state = StateMachineToString(current_slam_state_machine_);
+  LOG(INFO) << "[Service] "<< previous_state << " -> " << now_state << ", Time cost: " << execution_time.toc() << " ms." ;
   LOG(INFO) << response->response.message;
   return true;
 }
