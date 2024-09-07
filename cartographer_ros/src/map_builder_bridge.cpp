@@ -278,6 +278,36 @@ cartographer_ros_msgs::msg::SubmapList MapBuilderBridge::GetSubmapList(rclcpp::T
   return submap_list;
 }
 
+cartographer_ros_msgs::msg::SubmapList MapBuilderBridge::GetStaticSubmaps(rclcpp::Time node_time) {
+  cartographer_ros_msgs::msg::SubmapList submap_list;
+  submap_list.header.stamp = node_time;
+  submap_list.header.frame_id = node_options_.map_frame;
+  auto trajectories_modes = GetTrajectoriesMode();
+  using TrajectoryMode = ::cartographer::mapping::PoseGraphInterface::TrajectoryMode;
+  for (const auto& submap_id_pose :
+      map_builder_->pose_graph()->GetAllSubmapPoses()) {
+    cartographer_ros_msgs::msg::SubmapEntry submap_entry;
+    auto id_mode = trajectories_modes.find(submap_id_pose.id.trajectory_id);
+    if(id_mode != trajectories_modes.end()) {
+      if (id_mode->second != TrajectoryMode::PREVIOUS_MAP) {
+        // LOG(INFO) << "Localization Submap ignore when GetStaticSubmaps.";
+        continue;
+      }
+    } else {
+      LOG(INFO) << "Trajectory index error when GetStaticSubmaps.";
+      continue;
+    }
+    submap_entry.is_frozen = map_builder_->pose_graph()->IsTrajectoryFrozen(
+        submap_id_pose.id.trajectory_id);
+    submap_entry.trajectory_id = submap_id_pose.id.trajectory_id;
+    submap_entry.submap_index = submap_id_pose.id.submap_index;
+    submap_entry.submap_version = submap_id_pose.data.version;
+    submap_entry.pose = ToGeometryMsgPose(submap_id_pose.data.pose);
+    submap_list.submap.push_back(submap_entry);
+  }
+  return submap_list;
+}
+
 std::unordered_map<int, MapBuilderBridge::LocalTrajectoryData>
 MapBuilderBridge::GetLocalTrajectoryData() {
   std::unordered_map<int, LocalTrajectoryData> local_trajectory_data;

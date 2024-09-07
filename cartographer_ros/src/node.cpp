@@ -122,6 +122,9 @@ Node::Node(
   submap_list_publisher_ =
       node_->create_publisher<::cartographer_ros_msgs::msg::SubmapList>(
           kSubmapListTopic, 10);
+  static_submap_list_publisher_ =
+      node_->create_publisher<::cartographer_ros_msgs::msg::SubmapList>(
+          kStaticSubmapListTopic, 10);
   trajectory_node_list_publisher_ =
       node_->create_publisher<::visualization_msgs::msg::MarkerArray>(
           kTrajectoryNodeListTopic, 10);
@@ -238,6 +241,8 @@ bool Node::handleTrajectoryQuery(
 void Node::PublishSubmapList() {
   absl::MutexLock lock(&mutex_);
   submap_list_publisher_->publish(map_builder_bridge_->GetSubmapList(node_->now()));
+  static_submap_list_publisher_->publish(
+      map_builder_bridge_->GetStaticSubmaps(node_->now()));
 }
 
 void Node::AddExtrapolator(const int trajectory_id,
