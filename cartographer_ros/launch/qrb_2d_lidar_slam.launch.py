@@ -14,7 +14,7 @@ def generate_launch_description():
 
     package_share_amr_carto = FindPackageShare(package='cartographer_ros').find('cartographer_ros')
 
-    use_sim_time = LaunchConfiguration('use_sim_time', default='true')
+    use_sim_time = LaunchConfiguration('use_sim_time', default='false')
     resolution = LaunchConfiguration('resolution', default='0.05')
 
     publish_period_sec = LaunchConfiguration('publish_period_sec', default='1.0')
