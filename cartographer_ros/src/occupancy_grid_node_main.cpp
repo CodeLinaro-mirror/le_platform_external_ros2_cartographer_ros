@@ -56,6 +56,8 @@ DEFINE_bool(enable_standard_gridmap, false,
             "Enable ros map published with three numerical(-1,0,100) formats");
 DEFINE_string(occupancy_grid_topic, cartographer_ros::kOccupancyGridTopic,
               "Name of the topic on which the occupancy grid is published.");
+DEFINE_string(static_occupancy_grid_topic, cartographer_ros::kStaticOccupancyGridTopic,
+              "Name of the topic on which the static occupancy grid is published.");
 
 namespace cartographer_ros {
 namespace {
@@ -84,11 +86,16 @@ class Node : public rclcpp::Node
   rclcpp::executors::SingleThreadedExecutor::SharedPtr callback_group_executor_;
   ::rclcpp::Client<cartographer_ros_msgs::srv::SubmapQuery>::SharedPtr client_ GUARDED_BY(mutex_);
   ::rclcpp::Subscription<cartographer_ros_msgs::msg::SubmapList>::SharedPtr submap_list_subscriber_ GUARDED_BY(mutex_);
+  ::rclcpp::Subscription<cartographer_ros_msgs::msg::SubmapList>::SharedPtr static_submaps_subscriber_ GUARDED_BY(mutex_);
   ::rclcpp::Publisher<::nav_msgs::msg::OccupancyGrid>::SharedPtr occupancy_grid_publisher_ GUARDED_BY(mutex_);
+  ::rclcpp::Publisher<::nav_msgs::msg::OccupancyGrid>::SharedPtr static_occupancy_grid_publisher_ GUARDED_BY(mutex_);
   std::map<SubmapId, SubmapSlice> submap_slices_ GUARDED_BY(mutex_);
+  std::map<SubmapId, SubmapSlice> static_submap_slices_ GUARDED_BY(mutex_);
   rclcpp::TimerBase::SharedPtr occupancy_grid_publisher_timer_;
   std::string last_frame_id_;
+  std::string last_static_frame_id_;
   rclcpp::Time last_timestamp_;
+  rclcpp::Time last_static_timestamp_;
 };
 
 Node::Node(const double resolution, const double publish_period_sec)
@@ -112,6 +119,9 @@ Node::Node(const double resolution, const double publish_period_sec)
 
   occupancy_grid_publisher_ = this->create_publisher<::nav_msgs::msg::OccupancyGrid>(
       kOccupancyGridTopic, rclcpp::QoS(10).transient_local());
+
+  static_occupancy_grid_publisher_ = this->create_publisher<::nav_msgs::msg::OccupancyGrid>(
+      kStaticOccupancyGridTopic, rclcpp::QoS(10).transient_local());
 
   occupancy_grid_publisher_timer_ = this->create_wall_timer(
     std::chrono::milliseconds(int(publish_period_sec * 1000)),
@@ -183,8 +193,74 @@ Node::Node(const double resolution, const double publish_period_sec)
     last_frame_id_ = msg->header.frame_id;
     };
 
+  auto handleStaticSubmaps =
+    [this, publish_period_sec](const typename cartographer_ros_msgs::msg::SubmapList::SharedPtr msg) -> void
+    {
+      absl::MutexLock locker(&mutex_);
+
+      // We do not do any work if nobody listens.
+      if (this->count_publishers(kSubmapListTopic) == 0){
+        return;
+      }
+
+      // Keep track of submap IDs that don't appear in the message anymore.
+      std::set<SubmapId> submap_ids_to_delete;
+      for (const auto& pair : static_submap_slices_) {
+        submap_ids_to_delete.insert(pair.first);
+      }
+
+      for (const auto& submap_msg : msg->submap) {
+        const SubmapId id{submap_msg.trajectory_id, submap_msg.submap_index};
+        submap_ids_to_delete.erase(id);
+        if ((submap_msg.is_frozen && !FLAGS_include_frozen_submaps) ||
+            (!submap_msg.is_frozen && !FLAGS_include_unfrozen_submaps)) {
+          continue;
+        }
+        SubmapSlice& submap_slice = static_submap_slices_[id];
+        submap_slice.pose = ToRigid3d(submap_msg.pose);
+        submap_slice.metadata_version = submap_msg.submap_version;
+        if (submap_slice.surface != nullptr &&
+            submap_slice.version == submap_msg.submap_version) {
+          continue;
+        }
+
+        auto fetched_textures = cartographer_ros::FetchSubmapTextures(
+            id, client_, callback_group_executor_,
+            std::chrono::milliseconds(int(publish_period_sec * 1000)));
+        if (fetched_textures == nullptr) {
+          continue;
+        }
+        CHECK(!fetched_textures->textures.empty());
+        submap_slice.version = fetched_textures->version;
+
+        // We use the first texture only. By convention this is the highest
+        // resolution texture and that is the one we want to use to construct the
+        // map for ROS.
+        const auto fetched_texture = fetched_textures->textures.begin();
+        submap_slice.width = fetched_texture->width;
+        submap_slice.height = fetched_texture->height;
+        submap_slice.slice_pose = fetched_texture->slice_pose;
+        submap_slice.resolution = fetched_texture->resolution;
+        submap_slice.cairo_data.clear();
+        submap_slice.surface = ::cartographer::io::DrawTexture(
+            fetched_texture->pixels.intensity, fetched_texture->pixels.alpha,
+            fetched_texture->width, fetched_texture->height,
+            &submap_slice.cairo_data);
+      }
+
+      // Delete all submaps that didn't appear in the message.
+      for (const auto& id : submap_ids_to_delete) {
+        static_submap_slices_.erase(id);
+      }
+
+      last_static_timestamp_ = msg->header.stamp;
+      last_static_frame_id_ = msg->header.frame_id;
+    };
+
   submap_list_subscriber_ = create_subscription<cartographer_ros_msgs::msg::SubmapList>(
     kSubmapListTopic, rclcpp::QoS(10), handleSubmapList);
+  static_submaps_subscriber_ = create_subscription<cartographer_ros_msgs::msg::SubmapList>(
+      kStaticSubmapListTopic, rclcpp::QoS(10), handleStaticSubmaps);
 }
 
 void Node::DrawAndPublish() {
@@ -197,6 +273,15 @@ void Node::DrawAndPublish() {
       painted_slices, resolution_,
       last_frame_id_, last_timestamp_, FLAGS_enable_standard_gridmap);
   occupancy_grid_publisher_->publish(*msg_ptr);
+
+  if (static_submap_slices_.empty() || last_frame_id_.empty()) {
+    return;
+  }
+  auto painted_static_slices = PaintSubmapSlices(static_submap_slices_, resolution_);
+  std::unique_ptr<nav_msgs::msg::OccupancyGrid> static_map_msg_ptr = CreateOccupancyGridMsg(
+      painted_static_slices, resolution_,
+      last_static_frame_id_, last_static_timestamp_, FLAGS_enable_standard_gridmap);
+  static_occupancy_grid_publisher_->publish(*static_map_msg_ptr);
 }
 
 }  // namespace

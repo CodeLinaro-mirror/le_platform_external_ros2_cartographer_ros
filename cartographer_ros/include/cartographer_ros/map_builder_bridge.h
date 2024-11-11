@@ -115,6 +115,7 @@ class MapBuilderBridge {
   GetTrajectoriesMode();
 
   cartographer_ros_msgs::msg::SubmapList GetSubmapList(rclcpp::Time node_time);
+  cartographer_ros_msgs::msg::SubmapList GetStaticSubmaps(rclcpp::Time node_time);
   std::unordered_map<int, LocalTrajectoryData> GetLocalTrajectoryData()
       LOCKS_EXCLUDED(mutex_);
   visualization_msgs::msg::MarkerArray GetTrajectoryNodeList(rclcpp::Time node_time);
